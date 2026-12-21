@@ -1,0 +1,8 @@
+services:
+  timelime:
+    build: .
+    ports:
+      - "6180:6180"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

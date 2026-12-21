@@ -1,0 +1,200 @@
+use crate::{Error, EventInput, Store};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Deserialize)]
+struct Credentials {
+    username: String,
+    password: String,
+}
+#[derive(Deserialize)]
+struct KeyRequest {
+    name: String,
+}
+#[derive(Deserialize)]
+struct TimelineQuery {
+    from_ms: i64,
+    to_ms: i64,
+    pixels: usize,
+}
+#[derive(Serialize)]
+struct ApiError {
+    error: String,
+}
+
+fn failure(status: StatusCode, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(ApiError {
+            error: message.into(),
+        }),
+    )
+        .into_response()
+}
+fn map_error(error: Error) -> Response {
+    match error {
+        Error::Authentication => failure(StatusCode::UNAUTHORIZED, error.to_string()),
+        Error::Invalid(_) => failure(StatusCode::BAD_REQUEST, error.to_string()),
+        _ => failure(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+    }
+}
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            (key == "timelime_session").then_some(value)
+        })
+}
+fn require_session(store: &Store, headers: &HeaderMap) -> std::result::Result<String, Response> {
+    let secret = cookie(headers)
+        .ok_or_else(|| failure(StatusCode::UNAUTHORIZED, "authentication required"))?;
+    store
+        .session_user(secret, Utc::now().timestamp_millis())
+        .map_err(map_error)?
+        .ok_or_else(|| failure(StatusCode::UNAUTHORIZED, "authentication required"))
+}
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+async fn index() -> Html<&'static str> {
+    Html(include_str!("../static/index.html"))
+}
+async fn css() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        include_str!("../static/app.css"),
+    )
+}
+async fn js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../static/app.js"),
+    )
+}
+async fn status(State(store): State<Store>) -> Response {
+    match store.needs_setup() {
+        Ok(needs_setup) => {
+            Json(json!({"needs_setup": needs_setup, "version": env!("CARGO_PKG_VERSION")}))
+                .into_response()
+        }
+        Err(e) => map_error(e),
+    }
+}
+async fn setup(State(store): State<Store>, Json(input): Json<Credentials>) -> Response {
+    match store.create_owner(&input.username, &input.password) {
+        Ok(()) => (StatusCode::CREATED, Json(json!({"created": true}))).into_response(),
+        Err(e) => map_error(e),
+    }
+}
+async fn login(State(store): State<Store>, Json(input): Json<Credentials>) -> Response {
+    match store.login(&input.username, &input.password) {
+        Ok(secret) => (
+            StatusCode::NO_CONTENT,
+            [(
+                header::SET_COOKIE,
+                format!(
+                    "timelime_session={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"
+                ),
+            )],
+        )
+            .into_response(),
+        Err(e) => map_error(e),
+    }
+}
+async fn logout(State(store): State<Store>, headers: HeaderMap) -> Response {
+    if let Some(secret) = cookie(&headers) {
+        let _ = store.logout(secret);
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            "timelime_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        )],
+    )
+        .into_response()
+}
+async fn me(State(store): State<Store>, headers: HeaderMap) -> Response {
+    match require_session(&store, &headers) {
+        Ok(username) => Json(json!({"username":username})).into_response(),
+        Err(response) => response,
+    }
+}
+async fn issue_key(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Json(input): Json<KeyRequest>,
+) -> Response {
+    if let Err(response) = require_session(&store, &headers) {
+        return response;
+    }
+    match store.issue_api_key(&input.name) {
+        Ok(key) => (StatusCode::CREATED, Json(key)).into_response(),
+        Err(e) => map_error(e),
+    }
+}
+async fn ingest(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Json(input): Json<EventInput>,
+) -> Response {
+    let Some(secret) = bearer(&headers) else {
+        return failure(StatusCode::UNAUTHORIZED, "API key required");
+    };
+    match store.authenticate_api_key(secret) {
+        Ok(true) => match store.upsert_event(input) {
+            Ok(id) => (StatusCode::CREATED, Json(json!({"id":id}))).into_response(),
+            Err(e) => map_error(e),
+        },
+        Ok(false) | Err(Error::Authentication) => {
+            failure(StatusCode::UNAUTHORIZED, "invalid API key")
+        }
+        Err(e) => map_error(e),
+    }
+}
+async fn timeline(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Query(query): Query<TimelineQuery>,
+) -> Response {
+    if let Err(response) = require_session(&store, &headers) {
+        return response;
+    }
+    match store.timeline(query.from_ms, query.to_ms, query.pixels.clamp(1, 10000)) {
+        Ok(page) => Json(page).into_response(),
+        Err(e) => map_error(e),
+    }
+}
+
+pub fn app(store: Store) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/app.css", get(css))
+        .route("/app.js", get(js))
+        .route("/api/status", get(status))
+        .route("/api/setup", post(setup))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/me", get(me))
+        .route("/api/keys", post(issue_key))
+        .route("/api/v1/events", post(ingest))
+        .route("/api/timeline", get(timeline))
+        .with_state(store)
+}
