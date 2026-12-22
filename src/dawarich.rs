@@ -57,6 +57,9 @@ pub fn dawarich_visit_to_event(visit: DawarichVisit, public_url: &str) -> Option
     if let Some(country) = visit.country.filter(|name| !name.trim().is_empty()) {
         entities.push(format!("country:{country}"));
     }
+    let date = DateTime::parse_from_rfc3339(&visit.started_at)
+        .ok()?
+        .date_naive();
     Some(EventInput {
         external_id: format!("visit-{}", visit.id),
         source: "dawarich".into(),
@@ -64,7 +67,11 @@ pub fn dawarich_visit_to_event(visit: DawarichVisit, public_url: &str) -> Option
         title: place,
         start_ms,
         end_ms: Some(end_ms),
-        url: format!("{}/visits/{}", public_url.trim_end_matches('/'), visit.id),
+        url: format!(
+            "{}/?panel=timeline&date={date}&visit_id={}",
+            public_url.trim_end_matches('/'),
+            visit.id
+        ),
         color: Some("#38bdf8".into()),
         entities,
     })

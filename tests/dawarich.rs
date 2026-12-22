@@ -17,7 +17,10 @@ fn dawarich_visit_becomes_a_place_timespan() {
     assert_eq!(event.source, "dawarich");
     assert_eq!(event.kind, "place");
     assert_eq!(event.end_ms.unwrap() - event.start_ms, 90 * 60 * 1000);
-    assert_eq!(event.url, "https://gps.ephun.net/visits/42");
+    assert_eq!(
+        event.url,
+        "https://gps.ephun.net/?panel=timeline&date=2026-12-20&visit_id=42"
+    );
     assert_eq!(
         event.entities,
         vec!["place:Home", "city:Denver", "country:United States"]
