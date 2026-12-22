@@ -89,6 +89,12 @@ async fn js() -> impl IntoResponse {
         include_str!("../static/app.js"),
     )
 }
+async fn timeline_state_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../static/timeline-state.mjs"),
+    )
+}
 async fn status(State(store): State<Store>) -> Response {
     match store.needs_setup() {
         Ok(needs_setup) => {
@@ -249,6 +255,7 @@ pub fn app(store: Store) -> Router {
         .route("/", get(index))
         .route("/app.css", get(css))
         .route("/app.js", get(js))
+        .route("/timeline-state.mjs", get(timeline_state_js))
         .route("/api/status", get(status))
         .route("/api/setup", post(setup))
         .route("/api/login", post(login))

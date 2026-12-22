@@ -70,6 +70,14 @@ Timelime can pull condensed asset metadata directly from Immich without copying 
 
 Set `TIMELIME_DAWARICH_URL`, `TIMELIME_DAWARICH_PUBLIC_URL`, and `TIMELIME_DAWARICH_API_KEY_FILE`; optionally set `TIMELIME_DAWARICH_SYNC_SECONDS`. Timelime indexes Dawarich visits as real start/end spans, including suggested and confirmed visits while excluding declined visits. Place, city, and country become cross-app entity keys and clicks open the visit in Dawarich.
 
+## Bounds and calendar views
+
+The visible range is clamped from April 18, 2003 at 1:47 PM America/Denver through the current instant. The toolbar provides dedicated day and week calendar views; pan, zoom, keyboard navigation, and Today all honor those bounds.
+
+### Built-in msgvault connector
+
+Set `TIMELIME_MSGVAULT_URL`, `TIMELIME_MSGVAULT_PUBLIC_URL`, and `TIMELIME_MSGVAULT_API_KEY_FILE`; optionally set `TIMELIME_MSGVAULT_SYNC_SECONDS`. Timelime consumes msgvault's cursor-based message change feed, persists the opaque cursor, and indexes condensed message metadata without copying bodies or attachments. Clicks open the source message in msgvault.
+
 ## Timeline API
 
 Authenticated browser sessions read:

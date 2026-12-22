@@ -13,9 +13,11 @@ use uuid::Uuid;
 
 mod dawarich;
 mod immich;
+mod msgvault;
 mod web;
 pub use dawarich::{DawarichVisit, dawarich_visit_to_event, sync_dawarich_once};
 pub use immich::{ImmichAsset, immich_asset_to_event, sync_immich_once};
+pub use msgvault::{MsgVaultMessage, msgvault_message_to_event, sync_msgvault_once};
 pub use web::app;
 
 #[derive(Debug, thiserror::Error)]
@@ -159,6 +161,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, external_id TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER, url TEXT NOT NULL, color TEXT NOT NULL, updated_ms INTEGER NOT NULL, UNIQUE(source, external_id));
             CREATE INDEX IF NOT EXISTS events_time ON events(start_ms, end_ms);
             CREATE INDEX IF NOT EXISTS events_source_time ON events(source, start_ms);
+            CREATE TABLE IF NOT EXISTS connector_state (connector TEXT PRIMARY KEY, cursor TEXT NOT NULL, updated_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS entities (id INTEGER PRIMARY KEY, entity_key TEXT UNIQUE NOT NULL);
             CREATE TABLE IF NOT EXISTS event_entities (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE, PRIMARY KEY(event_id, entity_id));")?;
         Ok(Self(Arc::new(Mutex::new(connection))))
@@ -270,6 +273,25 @@ impl Store {
             [value],
             |r| r.get(0),
         )?)
+    }
+    pub fn connector_cursor(&self, connector: &str) -> Result<Option<String>> {
+        let connection = self.0.lock().expect("database lock");
+        Ok(connection
+            .query_row(
+                "SELECT cursor FROM connector_state WHERE connector=?1",
+                params![connector],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+    pub fn set_connector_cursor(&self, connector: &str, cursor: &str) -> Result<()> {
+        let connection = self.0.lock().expect("database lock");
+        connection.execute(
+            "INSERT INTO connector_state(connector,cursor,updated_ms) VALUES(?1,?2,?3)
+             ON CONFLICT(connector) DO UPDATE SET cursor=excluded.cursor, updated_ms=excluded.updated_ms",
+            params![connector, cursor, Utc::now().timestamp_millis()],
+        )?;
+        Ok(())
     }
     pub fn upsert_event(&self, input: EventInput) -> Result<String> {
         if input.external_id.trim().is_empty()

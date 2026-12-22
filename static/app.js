@@ -1,17 +1,223 @@
-const $=s=>document.querySelector(s);const NS='http://www.w3.org/2000/svg';
-const state={from:Date.now()-1000*60*60*24*30,to:Date.now()+1000*60*60*24*3,drag:null};
-const api=async(path,options={})=>{const r=await fetch(path,{...options,headers:{'content-type':'application/json',...(options.headers||{})}});if(!r.ok){let x={};try{x=await r.json()}catch{}throw Error(x.error||r.statusText)}return r.status===204?null:r.json()};
-const showAuth=setup=>{$('#app').hidden=true;$('#auth').hidden=false;$('#auth-submit').textContent=setup?'Create owner':'Sign in';$('#auth-form').dataset.setup=setup};
-async function boot(){const s=await api('/api/status');try{await api('/api/me');$('#auth').hidden=true;$('#app').hidden=false;load()}catch{showAuth(s.needs_setup)}}
-$('#auth-form').addEventListener('submit',async e=>{e.preventDefault();const setup=e.currentTarget.dataset.setup==='true';try{await api(setup?'/api/setup':'/api/login',{method:'POST',body:JSON.stringify({username:$('#username').value,password:$('#password').value})});if(setup)await api('/api/login',{method:'POST',body:JSON.stringify({username:$('#username').value,password:$('#password').value})});location.reload()}catch(err){$('#auth-error').textContent=err.message}});
-const svg=(name,attrs={})=>{const n=document.createElementNS(NS,name);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);return n};
-const fmt=t=>new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'}).format(t);const esc=s=>String(s);
-function rangeLabel(){const a=fmt(state.from),b=fmt(state.to);$('#range').textContent=a===b?a:`${a} — ${b}`}
-function ticks(span){const options=[3600000,21600000,86400000,604800000,2592000000,31536000000];return options.find(x=>span/x<12)||options.at(-1)}
-async function load(){rangeLabel();const host=$('#timeline'),w=Math.max(320,host.clientWidth),h=host.clientHeight;try{const page=await api(`/api/timeline?from_ms=${Math.round(state.from)}&to_ms=${Math.round(state.to)}&pixels=${w}`);render(page,w,h)}catch(e){if(e.message.includes('authentication'))location.reload()}}
-function render(page,w,h){const chart=$('#chart');chart.replaceChildren();chart.setAttribute('viewBox',`0 0 ${w} ${h}`);const top=34,laneH=44,span=state.to-state.from,x=t=>(t-state.from)/span*w;const sources=[...new Set(page.items.map(i=>i.source||'events'))];const laneIndex=new Map(sources.map((s,i)=>[s,i]));const step=ticks(span);for(let t=Math.ceil(state.from/step)*step;t<state.to;t+=step){const xx=x(t);chart.append(svg('line',{x1:xx,y1:0,x2:xx,y2:h,class:'grid'}));const label=svg('text',{x:xx+5,y:19,class:'axis'});label.textContent=fmt(t);chart.append(label)}sources.forEach((s,i)=>{const y=top+i*laneH;chart.append(svg('rect',{x:0,y,width:w,height:laneH-1,class:'lane'}));const label=svg('text',{x:7,y:y+13,class:'lane-label'});label.textContent=s;chart.append(label)});const now=x(Date.now());if(now>=0&&now<=w)chart.append(svg('line',{x1:now,y1:0,x2:now,y2:h,class:'now'}));page.items.forEach(item=>{const y=top+(laneIndex.get(item.source)||0)*laneH+17;if(item.type==='bucket'){const bw=Math.max(4,x(item.end_ms)-x(item.start_ms));const g=svg('g',{class:'bucket',transform:`translate(${x(item.start_ms)} ${y})`});g.append(svg('rect',{width:bw,height:18,rx:4,fill:item.color,opacity:.82}));const text=svg('text',{x:4,y:13});text.textContent=item.count;g.append(text);g.addEventListener('click',()=>zoomAt(item.start_ms,0.35));chart.append(g)}else{const end=item.end_ms??item.start_ms+span/80;const isImmich=item.source==='immich';const ew=Math.max(isImmich?116:8,Math.min(w,x(end)-x(item.start_ms)));const g=svg('g',{class:'event',transform:`translate(${x(item.start_ms)} ${y})`,tabindex:0,role:'link'});g.append(svg('rect',{width:ew,height:21,rx:5,fill:item.color+'33',stroke:item.color}));if(isImmich){g.append(svg('image',{x:2,y:2,width:28,height:17,href:`/api/thumbnail/${item.external_id}`,class:'thumb',preserveAspectRatio:'xMidYMid slice'}))}const text=svg('text',{x:isImmich?34:6,y:14});text.textContent=esc(item.title).slice(0,Math.max(1,Math.floor((ew-(isImmich?34:6))/7)));g.append(text);g.addEventListener('click',()=>window.open(item.url,'_blank','noopener'));g.addEventListener('keydown',e=>{if(e.key==='Enter')g.dispatchEvent(new Event('click'))});chart.append(g)}});$('#empty').hidden=page.total!==0;$('#density').textContent=page.lod?`${page.total.toLocaleString()} · LOD ${duration(page.bucket_ms)}`:`${page.total.toLocaleString()} events`}
-function duration(ms){const units=[[31536000000,'y'],[2592000000,'mo'],[604800000,'w'],[86400000,'d'],[3600000,'h'],[60000,'m'],[1000,'s']];const u=units.find(([n])=>ms>=n)||[1,'ms'];return `${Math.round(ms/u[0])}${u[1]}`}
-function zoomAt(center,factor){const span=(state.to-state.from)*factor;state.from=center-span/2;state.to=center+span/2;load()}
-$('#zoom-in').onclick=()=>zoomAt((state.from+state.to)/2,.5);$('#zoom-out').onclick=()=>zoomAt((state.from+state.to)/2,2);$('#today').onclick=()=>{state.from=Date.now()-15*86400000;state.to=Date.now()+15*86400000;load()};
-const host=$('#timeline');host.addEventListener('wheel',e=>{e.preventDefault();const c=state.from+(e.offsetX/host.clientWidth)*(state.to-state.from);zoomAt(c,e.deltaY>0?1.25:.8)},{passive:false});host.addEventListener('pointerdown',e=>{state.drag={x:e.clientX,from:state.from,to:state.to};host.setPointerCapture(e.pointerId)});host.addEventListener('pointermove',e=>{if(!state.drag)return;const dt=(e.clientX-state.drag.x)/host.clientWidth*(state.drag.to-state.drag.from);state.from=state.drag.from-dt;state.to=state.drag.to-dt;rangeLabel()});host.addEventListener('pointerup',()=>{if(state.drag){state.drag=null;load()}});host.addEventListener('keydown',e=>{if(e.key==='+'||e.key==='=')$('#zoom-in').click();if(e.key==='-')$('#zoom-out').click();const step=(state.to-state.from)*.1;if(e.key==='ArrowLeft'){state.from-=step;state.to-=step;load()}if(e.key==='ArrowRight'){state.from+=step;state.to+=step;load()}});window.addEventListener('resize',()=>{clearTimeout(window.rt);window.rt=setTimeout(load,120)});
-$('#logout').onclick=async()=>{await api('/api/logout',{method:'POST'});location.reload()};$('#key').onclick=()=>$('#key-dialog').showModal();$('#create-key').onclick=async()=>{try{const key=await api('/api/keys',{method:'POST',body:JSON.stringify({name:$('#key-name').value})});$('#key-value').hidden=false;$('#key-value').textContent=key.secret}catch(e){$('#key-value').hidden=false;$('#key-value').textContent=e.message}};boot();
+import { MIN_TIME, clampRange, dayRange, weekRange } from './timeline-state.mjs';
+
+const $ = selector => document.querySelector(selector);
+const NS = 'http://www.w3.org/2000/svg';
+const initial = clampRange(Date.now() - 30 * 86_400_000, Date.now());
+const state = { from: initial[0], to: initial[1], drag: null, mode: 'range' };
+
+const api = async (path, options = {}) => {
+  const response = await fetch(path, {
+    ...options,
+    headers: { 'content-type': 'application/json', ...(options.headers || {}) },
+  });
+  if (!response.ok) {
+    let value = {};
+    try { value = await response.json(); } catch {}
+    throw Error(value.error || response.statusText);
+  }
+  return response.status === 204 ? null : response.json();
+};
+
+const showAuth = setup => {
+  $('#app').hidden = true;
+  $('#auth').hidden = false;
+  $('#auth-submit').textContent = setup ? 'Create owner' : 'Sign in';
+  $('#auth-form').dataset.setup = setup;
+};
+
+async function boot() {
+  const status = await api('/api/status');
+  try {
+    await api('/api/me');
+    $('#auth').hidden = true;
+    $('#app').hidden = false;
+    load();
+  } catch {
+    showAuth(status.needs_setup);
+  }
+}
+
+$('#auth-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const setup = event.currentTarget.dataset.setup === 'true';
+  const body = JSON.stringify({ username: $('#username').value, password: $('#password').value });
+  try {
+    await api(setup ? '/api/setup' : '/api/login', { method: 'POST', body });
+    if (setup) await api('/api/login', { method: 'POST', body });
+    location.reload();
+  } catch (error) {
+    $('#auth-error').textContent = error.message;
+  }
+});
+
+const svg = (name, attrs = {}) => {
+  const node = document.createElementNS(NS, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+};
+const formatDate = value => new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(value);
+const formatTime = value => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(value);
+const escapeText = value => String(value);
+
+function setRange(from, to, mode = 'range') {
+  [state.from, state.to] = clampRange(from, to);
+  state.mode = mode;
+  $('#view-day').classList.toggle('active', mode === 'day');
+  $('#view-week').classList.toggle('active', mode === 'week');
+}
+
+function rangeLabel() {
+  const start = formatDate(state.from);
+  const end = formatDate(state.to);
+  $('#range').textContent = state.mode === 'day'
+    ? `${start} · ${formatTime(state.from)}–${formatTime(state.to)}`
+    : start === end ? start : `${start} — ${end}`;
+}
+
+function ticks(span) {
+  const options = [3_600_000, 21_600_000, 86_400_000, 604_800_000, 2_592_000_000, 31_536_000_000];
+  return options.find(value => span / value < 12) || options.at(-1);
+}
+
+async function load() {
+  setRange(state.from, state.to, state.mode);
+  rangeLabel();
+  const host = $('#timeline');
+  const width = Math.max(320, host.clientWidth);
+  const height = host.clientHeight;
+  try {
+    const page = await api(`/api/timeline?from_ms=${Math.round(state.from)}&to_ms=${Math.round(state.to)}&pixels=${width}`);
+    render(page, width, height);
+  } catch (error) {
+    if (error.message.includes('authentication')) location.reload();
+  }
+}
+
+function render(page, width, height) {
+  const chart = $('#chart');
+  chart.replaceChildren();
+  chart.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const top = 38;
+  const laneHeight = 96;
+  const span = state.to - state.from;
+  const x = time => (time - state.from) / span * width;
+  const sources = [...new Set(page.items.map(item => item.source || 'events'))];
+  const laneIndex = new Map(sources.map((source, index) => [source, index]));
+  const step = ticks(span);
+
+  for (let time = Math.ceil(state.from / step) * step; time < state.to; time += step) {
+    const position = x(time);
+    chart.append(svg('line', { x1: position, y1: 0, x2: position, y2: height, class: 'grid' }));
+    const label = svg('text', { x: position + 5, y: 19, class: 'axis' });
+    label.textContent = span <= 7 * 86_400_000 ? `${formatDate(time)} ${formatTime(time)}` : formatDate(time);
+    chart.append(label);
+  }
+
+  sources.forEach((source, index) => {
+    const y = top + index * laneHeight;
+    chart.append(svg('rect', { x: 0, y, width, height: laneHeight - 2, class: 'lane' }));
+    const label = svg('text', { x: 9, y: y + 16, class: 'lane-label' });
+    label.textContent = source;
+    chart.append(label);
+  });
+
+  const now = x(Date.now());
+  if (now >= 0 && now <= width) chart.append(svg('line', { x1: now, y1: 0, x2: now, y2: height, class: 'now' }));
+
+  page.items.forEach(item => {
+    const y = top + (laneIndex.get(item.source) || 0) * laneHeight + 25;
+    if (item.type === 'bucket') {
+      const bucketWidth = Math.max(6, x(item.end_ms) - x(item.start_ms));
+      const group = svg('g', { class: 'bucket', transform: `translate(${x(item.start_ms)} ${y})` });
+      group.append(svg('rect', { width: bucketWidth, height: 54, rx: 7, fill: item.color, opacity: .82 }));
+      const text = svg('text', { x: 7, y: 31 });
+      text.textContent = item.count;
+      group.append(text);
+      group.addEventListener('click', () => zoomAt(item.start_ms, .35));
+      chart.append(group);
+      return;
+    }
+
+    const end = item.end_ms ?? item.start_ms + span / 80;
+    const immich = item.source === 'immich';
+    const eventWidth = Math.max(immich ? 190 : 124, Math.min(width, x(end) - x(item.start_ms)));
+    const group = svg('g', { class: 'event', transform: `translate(${x(item.start_ms)} ${y})`, tabindex: 0, role: 'link' });
+    group.append(svg('rect', { width: eventWidth, height: 56, rx: 7, fill: `${item.color}33`, stroke: item.color }));
+    if (immich) {
+      group.append(svg('image', { x: 4, y: 4, width: 64, height: 48, href: `/api/thumbnail/${item.external_id}`, class: 'thumb', preserveAspectRatio: 'xMidYMid slice' }));
+    }
+    const text = svg('text', { x: immich ? 76 : 9, y: 24 });
+    text.textContent = escapeText(item.title).slice(0, Math.max(1, Math.floor((eventWidth - (immich ? 80 : 14)) / 7)));
+    group.append(text);
+    const meta = svg('text', { x: immich ? 76 : 9, y: 43, class: 'meta' });
+    meta.textContent = formatTime(item.start_ms);
+    group.append(meta);
+    group.addEventListener('click', () => window.open(item.url, '_blank', 'noopener'));
+    group.addEventListener('keydown', event => { if (event.key === 'Enter') group.dispatchEvent(new Event('click')); });
+    chart.append(group);
+  });
+
+  $('#empty').hidden = page.total !== 0;
+  $('#density').textContent = page.lod ? `${page.total.toLocaleString()} · LOD ${duration(page.bucket_ms)}` : `${page.total.toLocaleString()} events`;
+}
+
+function duration(milliseconds) {
+  const units = [[31_536_000_000, 'y'], [2_592_000_000, 'mo'], [604_800_000, 'w'], [86_400_000, 'd'], [3_600_000, 'h'], [60_000, 'm'], [1_000, 's']];
+  const unit = units.find(([size]) => milliseconds >= size) || [1, 'ms'];
+  return `${Math.round(milliseconds / unit[0])}${unit[1]}`;
+}
+
+function zoomAt(center, factor) {
+  const span = (state.to - state.from) * factor;
+  setRange(center - span / 2, center + span / 2);
+  load();
+}
+
+$('#zoom-in').onclick = () => zoomAt((state.from + state.to) / 2, .5);
+$('#zoom-out').onclick = () => zoomAt((state.from + state.to) / 2, 2);
+$('#today').onclick = () => { setRange(...dayRange(Date.now()), 'day'); load(); };
+$('#view-day').onclick = () => { setRange(...dayRange((state.from + state.to) / 2), 'day'); load(); };
+$('#view-week').onclick = () => { setRange(...weekRange((state.from + state.to) / 2), 'week'); load(); };
+
+const host = $('#timeline');
+host.addEventListener('wheel', event => {
+  event.preventDefault();
+  const center = state.from + event.offsetX / host.clientWidth * (state.to - state.from);
+  zoomAt(center, event.deltaY > 0 ? 1.25 : .8);
+}, { passive: false });
+host.addEventListener('pointerdown', event => {
+  state.drag = { x: event.clientX, from: state.from, to: state.to };
+  host.setPointerCapture(event.pointerId);
+});
+host.addEventListener('pointermove', event => {
+  if (!state.drag) return;
+  const delta = (event.clientX - state.drag.x) / host.clientWidth * (state.drag.to - state.drag.from);
+  setRange(state.drag.from - delta, state.drag.to - delta);
+  rangeLabel();
+});
+host.addEventListener('pointerup', () => { if (state.drag) { state.drag = null; load(); } });
+host.addEventListener('keydown', event => {
+  if (event.key === '+' || event.key === '=') $('#zoom-in').click();
+  if (event.key === '-') $('#zoom-out').click();
+  const step = (state.to - state.from) * .1;
+  if (event.key === 'ArrowLeft') { setRange(state.from - step, state.to - step); load(); }
+  if (event.key === 'ArrowRight') { setRange(state.from + step, state.to + step); load(); }
+  if (event.key === 'Home') { setRange(MIN_TIME, Math.min(Date.now(), MIN_TIME + (state.to - state.from))); load(); }
+  if (event.key === 'End') { setRange(Date.now() - (state.to - state.from), Date.now()); load(); }
+});
+window.addEventListener('resize', () => { clearTimeout(window.resizeTimer); window.resizeTimer = setTimeout(load, 120); });
+
+$('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
+$('#key').onclick = () => $('#key-dialog').showModal();
+$('#create-key').onclick = async () => {
+  try {
+    const key = await api('/api/keys', { method: 'POST', body: JSON.stringify({ name: $('#key-name').value }) });
+    $('#key-value').hidden = false;
+    $('#key-value').textContent = key.secret;
+  } catch (error) {
+    $('#key-value').hidden = false;
+    $('#key-value').textContent = error.message;
+  }
+};
+
+boot();

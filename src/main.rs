@@ -1,5 +1,5 @@
 use std::{env, fs, net::SocketAddr, time::Duration};
-use timelime::{Store, app, sync_dawarich_once, sync_immich_once};
+use timelime::{Store, app, sync_dawarich_once, sync_immich_once, sync_msgvault_once};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -70,6 +70,34 @@ async fn main() {
                 });
             }
             Err(error) => tracing::warn!(%error, "Dawarich API key file could not be read"),
+        }
+    }
+    if let (Ok(api_url), Ok(public_url), Ok(key_file)) = (
+        env::var("TIMELIME_MSGVAULT_URL"),
+        env::var("TIMELIME_MSGVAULT_PUBLIC_URL"),
+        env::var("TIMELIME_MSGVAULT_API_KEY_FILE"),
+    ) {
+        match fs::read_to_string(&key_file) {
+            Ok(api_key) => {
+                let sync_store = store.clone();
+                let interval = env::var("TIMELIME_MSGVAULT_SYNC_SECONDS")
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(300)
+                    .max(30);
+                tokio::spawn(async move {
+                    loop {
+                        match sync_msgvault_once(&sync_store, &api_url, &public_url, api_key.trim())
+                            .await
+                        {
+                            Ok(count) => tracing::info!(count, "msgvault metadata synchronized"),
+                            Err(error) => tracing::warn!(%error, "msgvault synchronization failed"),
+                        }
+                        tokio::time::sleep(Duration::from_secs(interval)).await;
+                    }
+                });
+            }
+            Err(error) => tracing::warn!(%error, "msgvault API key file could not be read"),
         }
     }
     let listener = tokio::net::TcpListener::bind(address)
