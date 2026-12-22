@@ -106,6 +106,7 @@ pub async fn sync_gmv_once(
             .json::<MusicPage>()
             .await?;
         let mut reached_existing = false;
+        let mut events = Vec::with_capacity(page.rows.len());
         for play in page.rows {
             if store.event_exists("grafanamusicvis", &play.id)? {
                 reached_existing = true;
@@ -115,10 +116,10 @@ pub async fn sync_gmv_once(
                 continue;
             }
             if let Some(event) = gmv_play_to_event(play, public_url) {
-                store.upsert_event(event)?;
-                synced += 1;
+                events.push(event);
             }
         }
+        synced += store.upsert_events(events)?;
         cursor = page.next_cursor;
         if !gmv_page_should_continue(state.backfill_complete, page.has_more, reached_existing)
             || cursor.is_none()

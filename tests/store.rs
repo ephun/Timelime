@@ -49,6 +49,16 @@ fn upsert_keeps_one_cached_event_and_consolidates_entities() {
 }
 
 #[test]
+fn batch_upsert_commits_a_page_of_events() {
+    let store = Store::memory().unwrap();
+    let inserted = store
+        .upsert_events(vec![event(1), event(2), event(3)])
+        .unwrap();
+    assert_eq!(inserted, 3);
+    assert_eq!(store.timeline(0, 4_000, 100).unwrap().total, 3);
+}
+
+#[test]
 fn timeline_switches_to_lod_buckets_when_density_is_high() {
     let store = Store::memory().unwrap();
     for i in 0..2_500 {

@@ -421,6 +421,66 @@ impl Store {
         tx.commit()?;
         Ok(id)
     }
+    pub fn upsert_events(&self, inputs: Vec<EventInput>) -> Result<usize> {
+        let count = inputs.len();
+        let mut prepared = Vec::with_capacity(count);
+        for input in inputs {
+            if input.external_id.trim().is_empty()
+                || input.source.trim().is_empty()
+                || input.title.trim().is_empty()
+            {
+                return Err(Error::Invalid(
+                    "external_id, source, and title are required".into(),
+                ));
+            }
+            let parsed =
+                Url::parse(&input.url).map_err(|_| Error::Invalid("url is invalid".into()))?;
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err(Error::Invalid("url must use http or https".into()));
+            }
+            if input.end_ms.is_some_and(|end| end < input.start_ms) {
+                return Err(Error::Invalid("end_ms cannot precede start_ms".into()));
+            }
+            let entities = input
+                .entities
+                .iter()
+                .map(|entity| normalize_entity(entity))
+                .collect::<Result<Vec<_>>>()?;
+            prepared.push((input, entities));
+        }
+        let mut db = self.0.lock().unwrap();
+        let tx = db.transaction()?;
+        for (input, entities) in prepared {
+            let id = tx
+                .query_row(
+                    "SELECT id FROM events WHERE source=?1 AND external_id=?2",
+                    params![input.source, input.external_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            let color = input.color.unwrap_or_else(|| "#7c8cff".into());
+            tx.execute("INSERT INTO events(id,external_id,source,kind,title,start_ms,end_ms,url,color,updated_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(source,external_id) DO UPDATE SET kind=excluded.kind,title=excluded.title,start_ms=excluded.start_ms,end_ms=excluded.end_ms,url=excluded.url,color=excluded.color,updated_ms=excluded.updated_ms", params![id,input.external_id,input.source,input.kind,input.title,input.start_ms,input.end_ms,input.url,color,Utc::now().timestamp_millis()])?;
+            tx.execute("DELETE FROM event_entities WHERE event_id=?1", [&id])?;
+            for entity in entities {
+                tx.execute(
+                    "INSERT INTO entities(entity_key) VALUES(?1) ON CONFLICT(entity_key) DO NOTHING",
+                    [&entity],
+                )?;
+                let entity_id: i64 = tx.query_row(
+                    "SELECT id FROM entities WHERE entity_key=?1",
+                    [&entity],
+                    |row| row.get(0),
+                )?;
+                tx.execute(
+                    "INSERT INTO event_entities(event_id,entity_id) VALUES(?1,?2)",
+                    params![id, entity_id],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
     pub fn timeline(&self, from_ms: i64, to_ms: i64, pixels: usize) -> Result<TimelinePage> {
         if to_ms <= from_ms || pixels == 0 {
             return Err(Error::Invalid("invalid timeline range".into()));
