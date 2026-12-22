@@ -1,8 +1,9 @@
 use crate::{Error, EventInput, Store};
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode, header},
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -169,6 +170,66 @@ async fn ingest(
         Err(e) => map_error(e),
     }
 }
+async fn thumbnail(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Path(asset_id): Path<String>,
+) -> Response {
+    if let Err(response) = require_session(&store, &headers) {
+        return response;
+    }
+    if asset_id.len() > 64
+        || !asset_id
+            .chars()
+            .all(|value| value.is_ascii_alphanumeric() || value == '-')
+    {
+        return failure(StatusCode::BAD_REQUEST, "invalid asset id");
+    }
+    let Ok(api_url) = std::env::var("TIMELIME_IMMICH_URL") else {
+        return failure(StatusCode::NOT_FOUND, "Immich is not configured");
+    };
+    let Ok(key_file) = std::env::var("TIMELIME_IMMICH_API_KEY_FILE") else {
+        return failure(StatusCode::NOT_FOUND, "Immich is not configured");
+    };
+    let Ok(api_key) = std::fs::read_to_string(key_file) else {
+        return failure(StatusCode::BAD_GATEWAY, "Immich credential is unavailable");
+    };
+    let response = match reqwest::Client::new()
+        .get(format!(
+            "{}/api/assets/{asset_id}/thumbnail?size=thumbnail",
+            api_url.trim_end_matches('/')
+        ))
+        .header("x-api-key", api_key.trim())
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => return failure(StatusCode::BAD_GATEWAY, "Immich is unavailable"),
+    };
+    if !response.status().is_success() {
+        return failure(StatusCode::BAD_GATEWAY, "Immich thumbnail is unavailable");
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("image/webp")
+        .to_owned();
+    let Ok(bytes) = response.bytes().await else {
+        return failure(StatusCode::BAD_GATEWAY, "Immich thumbnail is unavailable");
+    };
+    let mut output = Response::new(Body::from(bytes));
+    *output.status_mut() = StatusCode::OK;
+    if let Ok(value) = HeaderValue::from_str(&content_type) {
+        output.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
+    output.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    output
+}
+
 async fn timeline(
     State(store): State<Store>,
     headers: HeaderMap,
@@ -195,6 +256,7 @@ pub fn app(store: Store) -> Router {
         .route("/api/me", get(me))
         .route("/api/keys", post(issue_key))
         .route("/api/v1/events", post(ingest))
+        .route("/api/thumbnail/{asset_id}", get(thumbnail))
         .route("/api/timeline", get(timeline))
         .with_state(store)
 }

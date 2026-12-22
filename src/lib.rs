@@ -11,8 +11,10 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 
+mod dawarich;
 mod immich;
 mod web;
+pub use dawarich::{DawarichVisit, dawarich_visit_to_event, sync_dawarich_once};
 pub use immich::{ImmichAsset, immich_asset_to_event, sync_immich_once};
 pub use web::app;
 

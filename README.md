@@ -64,7 +64,11 @@ Good bridge targets include Dawarich, Immich, Msgvault, Multi-Scrobbler, Koito, 
 
 ### Built-in Immich connector
 
-Timelime can pull condensed asset metadata directly from Immich without copying media. Set `TIMELIME_IMMICH_URL`, `TIMELIME_IMMICH_PUBLIC_URL`, and `TIMELIME_IMMICH_API_KEY_FILE`; optionally set `TIMELIME_IMMICH_SYNC_SECONDS` (minimum 30, default 300). The API key needs `asset.read`. Each cached event links back to Immich's `/photos/{asset-id}` view.
+Timelime can pull condensed asset metadata directly from Immich without copying media. Set `TIMELIME_IMMICH_URL`, `TIMELIME_IMMICH_PUBLIC_URL`, and `TIMELIME_IMMICH_API_KEY_FILE`; optionally set `TIMELIME_IMMICH_SYNC_SECONDS` (minimum 30, default 300). The API key needs `asset.read` and `asset.view`. The timeline proxies authenticated thumbnails on demand and each event opens Immich's `/photos/{asset-id}` view.
+
+### Built-in Dawarich connector
+
+Set `TIMELIME_DAWARICH_URL`, `TIMELIME_DAWARICH_PUBLIC_URL`, and `TIMELIME_DAWARICH_API_KEY_FILE`; optionally set `TIMELIME_DAWARICH_SYNC_SECONDS`. Timelime indexes Dawarich visits as real start/end spans, including suggested and confirmed visits while excluding declined visits. Place, city, and country become cross-app entity keys and clicks open the visit in Dawarich.
 
 ## Timeline API
 
