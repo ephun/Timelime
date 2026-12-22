@@ -309,6 +309,70 @@ host.addEventListener('keydown', event => {
 });
 window.addEventListener('resize', () => { clearTimeout(window.resizeTimer); window.resizeTimer = setTimeout(load, 120); });
 
+async function loadConnections() {
+  const connections = await api('/api/settings/connections');
+  for (const connection of connections) {
+    const form = document.querySelector(`[data-connection="${connection.kind}"]`);
+    if (!form) continue;
+    form.elements.api_url.value = connection.api_url;
+    form.elements.public_url.value = connection.public_url;
+    form.elements.enabled.checked = connection.enabled;
+    const key = form.elements.api_key;
+    if (key) key.placeholder = connection.has_secret ? 'Configured' : 'API key';
+    if (connection.enabled) testConnection(form);
+    else setConnectionStatus(form, false, 'Disabled', true);
+  }
+}
+
+function setConnectionStatus(form, ok, detail, neutral = false) {
+  const status = form.querySelector('.connection-status');
+  status.textContent = detail;
+  status.classList.toggle('ok', ok && !neutral);
+  status.classList.toggle('bad', !ok && !neutral);
+}
+
+async function testConnection(form) {
+  setConnectionStatus(form, false, 'Testing', true);
+  try {
+    const result = await api(`/api/settings/connections/${form.dataset.connection}/test`, { method: 'POST' });
+    setConnectionStatus(form, result.ok, result.detail);
+  } catch (error) {
+    setConnectionStatus(form, false, error.message);
+  }
+}
+
+$('#settings-button').onclick = async () => {
+  $('#app').hidden = true;
+  $('#settings').hidden = false;
+  await loadConnections();
+};
+$('#settings-back').onclick = () => {
+  $('#settings').hidden = true;
+  $('#app').hidden = false;
+};
+for (const form of document.querySelectorAll('.connection-card')) {
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const key = form.elements.api_key;
+    const payload = {
+      enabled: form.elements.enabled.checked,
+      api_url: form.elements.api_url.value,
+      public_url: form.elements.public_url.value,
+      api_key: key?.value || null,
+    };
+    try {
+      await api(`/api/settings/connections/${form.dataset.connection}`, {
+        method: 'PUT', body: JSON.stringify(payload),
+      });
+      if (key) key.value = '';
+      await testConnection(form);
+    } catch (error) {
+      setConnectionStatus(form, false, error.message);
+    }
+  });
+  form.querySelector('.test-connection').onclick = () => testConnection(form);
+}
+
 $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
 $('#key').onclick = () => $('#key-dialog').showModal();
 $('#create-key').onclick = async () => {

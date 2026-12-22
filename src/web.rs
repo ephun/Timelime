@@ -1,4 +1,4 @@
-use crate::{Error, EventInput, Store};
+use crate::{ConnectionConfig, Error, EventInput, Store};
 use axum::{
     Json, Router,
     body::Body,
@@ -25,6 +25,28 @@ struct TimelineQuery {
     from_ms: i64,
     to_ms: i64,
     pixels: usize,
+}
+#[derive(Deserialize)]
+struct ConnectionUpdate {
+    enabled: bool,
+    api_url: String,
+    public_url: String,
+    api_key: Option<String>,
+}
+#[derive(Serialize)]
+struct ConnectionView {
+    kind: &'static str,
+    title: &'static str,
+    family: &'static str,
+    enabled: bool,
+    api_url: String,
+    public_url: String,
+    has_secret: bool,
+}
+#[derive(Serialize)]
+struct ConnectionTest {
+    ok: bool,
+    detail: String,
 }
 #[derive(Serialize)]
 struct ApiError {
@@ -236,6 +258,176 @@ async fn thumbnail(
     output
 }
 
+const CONNECTIONS: [(&str, &str, &str); 5] = [
+    ("immich", "Immich", "Photos and video"),
+    ("dawarich", "Dawarich", "Places and visits"),
+    ("msgvault", "MsgVault", "Messages"),
+    ("cinetrack", "Cinetrack", "Yamtrack-style media"),
+    (
+        "grafanamusicvis",
+        "GrafanaMusicVis",
+        "Koito-style listening",
+    ),
+];
+
+fn connection_meta(kind: &str) -> Option<(&'static str, &'static str)> {
+    CONNECTIONS
+        .iter()
+        .find(|(value, _, _)| *value == kind)
+        .map(|(_, title, family)| (*title, *family))
+}
+
+async fn list_connections(State(store): State<Store>, headers: HeaderMap) -> Response {
+    if let Err(response) = require_session(&store, &headers) {
+        return response;
+    }
+    let configured = match store.connections() {
+        Ok(value) => value,
+        Err(error) => return map_error(error),
+    };
+    let views = CONNECTIONS
+        .iter()
+        .map(|(kind, title, family)| {
+            let current = configured.iter().find(|value| value.kind == *kind);
+            ConnectionView {
+                kind,
+                title,
+                family,
+                enabled: current.is_some_and(|value| value.enabled),
+                api_url: current.map_or_else(String::new, |value| value.api_url.clone()),
+                public_url: current.map_or_else(String::new, |value| value.public_url.clone()),
+                has_secret: current
+                    .and_then(|value| value.secret_path.as_ref())
+                    .is_some(),
+            }
+        })
+        .collect::<Vec<_>>();
+    Json(views).into_response()
+}
+
+async fn update_connection(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Path(kind): Path<String>,
+    Json(input): Json<ConnectionUpdate>,
+) -> Response {
+    if let Err(response) = require_session(&store, &headers) {
+        return response;
+    }
+    if connection_meta(&kind).is_none() {
+        return failure(StatusCode::NOT_FOUND, "unsupported connection type");
+    }
+    let existing = match store.connection(&kind) {
+        Ok(value) => value,
+        Err(error) => return map_error(error),
+    };
+    let mut secret_path = existing.and_then(|value| value.secret_path);
+    if let Some(secret) = input.api_key.filter(|value| !value.trim().is_empty()) {
+        let root =
+            std::env::var("TIMELIME_CONNECTION_DIR").unwrap_or_else(|_| "/data/connections".into());
+        if std::fs::create_dir_all(&root).is_err() {
+            return failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not store credential",
+            );
+        }
+        let path = format!("{root}/{kind}.key");
+        let temporary = format!("{path}.tmp");
+        if std::fs::write(&temporary, format!("{}\n", secret.trim())).is_err()
+            || std::fs::rename(&temporary, &path).is_err()
+        {
+            return failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not store credential",
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        secret_path = Some(path);
+    }
+    let config = ConnectionConfig {
+        kind,
+        enabled: input.enabled,
+        api_url: input.api_url,
+        public_url: input.public_url,
+        secret_path,
+    };
+    match store.upsert_connection(config) {
+        Ok(()) => Json(json!({"saved": true})).into_response(),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn test_connection(
+    State(store): State<Store>,
+    headers: HeaderMap,
+    Path(kind): Path<String>,
+) -> Response {
+    if let Err(response) = require_session(&store, &headers) {
+        return response;
+    }
+    let Some(config) = (match store.connection(&kind) {
+        Ok(value) => value,
+        Err(error) => return map_error(error),
+    }) else {
+        return failure(StatusCode::NOT_FOUND, "connection is not configured");
+    };
+    let secret = config
+        .secret_path
+        .as_deref()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let client = reqwest::Client::new();
+    let request = match kind.as_str() {
+        "immich" => client
+            .get(format!(
+                "{}/api/server/ping",
+                config.api_url.trim_end_matches('/')
+            ))
+            .header("x-api-key", secret.trim()),
+        "dawarich" => client
+            .get(format!(
+                "{}/api/v1/visits",
+                config.api_url.trim_end_matches('/')
+            ))
+            .query(&[
+                ("start_at", "2003-04-18T19:47:00Z"),
+                ("end_at", "2003-04-19T19:47:00Z"),
+            ])
+            .bearer_auth(secret.trim()),
+        "msgvault" => client
+            .get(format!(
+                "{}/api/v1/health",
+                config.api_url.trim_end_matches('/')
+            ))
+            .header("X-Api-Key", secret.trim()),
+        "cinetrack" => client
+            .get(format!(
+                "{}/api/v1/history/",
+                config.api_url.trim_end_matches('/')
+            ))
+            .query(&[("limit", "1"), ("flat", "true")])
+            .header("X-API-Key", secret.trim()),
+        "grafanamusicvis" => client
+            .get(format!(
+                "{}/api/datasources/uid/music/resources/music",
+                config.api_url.trim_end_matches('/')
+            ))
+            .query(&[("limit", "1")]),
+        _ => return failure(StatusCode::NOT_FOUND, "unsupported connection type"),
+    };
+    let result = request.send().await;
+    let (ok, detail) = match result {
+        Ok(response) if response.status().is_success() => (true, "Connected".to_owned()),
+        Ok(response) => (false, format!("HTTP {}", response.status().as_u16())),
+        Err(_) => (false, "Unreachable".to_owned()),
+    };
+    Json(ConnectionTest { ok, detail }).into_response()
+}
+
 async fn timeline(
     State(store): State<Store>,
     headers: HeaderMap,
@@ -263,6 +455,15 @@ pub fn app(store: Store) -> Router {
         .route("/api/me", get(me))
         .route("/api/keys", post(issue_key))
         .route("/api/v1/events", post(ingest))
+        .route("/api/settings/connections", get(list_connections))
+        .route(
+            "/api/settings/connections/{kind}",
+            axum::routing::put(update_connection),
+        )
+        .route(
+            "/api/settings/connections/{kind}/test",
+            post(test_connection),
+        )
         .route("/api/thumbnail/{asset_id}", get(thumbnail))
         .route("/api/timeline", get(timeline))
         .with_state(store)

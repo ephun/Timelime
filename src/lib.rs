@@ -11,11 +11,15 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 
+mod cinetrack;
 mod dawarich;
+mod gmv;
 mod immich;
 mod msgvault;
 mod web;
+pub use cinetrack::{CinetrackHistory, cinetrack_history_to_event, sync_cinetrack_once};
 pub use dawarich::{DawarichVisit, dawarich_visit_to_event, sync_dawarich_once};
+pub use gmv::{GmvPlay, gmv_play_to_event, sync_gmv_once};
 pub use immich::{ImmichAsset, immich_asset_to_event, sync_immich_once};
 pub use msgvault::{MsgVaultMessage, msgvault_message_to_event, sync_msgvault_once};
 pub use web::app;
@@ -36,6 +40,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ConnectionConfig {
+    pub kind: String,
+    pub enabled: bool,
+    pub api_url: String,
+    pub public_url: String,
+    pub secret_path: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct EventInput {
@@ -146,6 +159,12 @@ fn nice_bucket(raw: i64) -> i64 {
         .unwrap_or(raw.max(1))
 }
 
+fn safe_url(value: &str) -> bool {
+    Url::parse(value)
+        .ok()
+        .is_some_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
+}
+
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::from_connection(Connection::open(path)?)
@@ -162,6 +181,7 @@ impl Store {
             CREATE INDEX IF NOT EXISTS events_time ON events(start_ms, end_ms);
             CREATE INDEX IF NOT EXISTS events_source_time ON events(source, start_ms);
             CREATE TABLE IF NOT EXISTS connector_state (connector TEXT PRIMARY KEY, cursor TEXT NOT NULL, updated_ms INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS connections (kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL, api_url TEXT NOT NULL, public_url TEXT NOT NULL, secret_path TEXT, updated_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS entities (id INTEGER PRIMARY KEY, entity_key TEXT UNIQUE NOT NULL);
             CREATE TABLE IF NOT EXISTS event_entities (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE, PRIMARY KEY(event_id, entity_id));")?;
         Ok(Self(Arc::new(Mutex::new(connection))))
@@ -274,6 +294,54 @@ impl Store {
             |r| r.get(0),
         )?)
     }
+    pub fn connection(&self, kind: &str) -> Result<Option<ConnectionConfig>> {
+        let connection = self.0.lock().expect("database lock");
+        Ok(connection
+            .query_row(
+                "SELECT kind,enabled,api_url,public_url,secret_path FROM connections WHERE kind=?1",
+                params![kind],
+                |row| {
+                    Ok(ConnectionConfig {
+                        kind: row.get(0)?,
+                        enabled: row.get(1)?,
+                        api_url: row.get(2)?,
+                        public_url: row.get(3)?,
+                        secret_path: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+    pub fn connections(&self) -> Result<Vec<ConnectionConfig>> {
+        let connection = self.0.lock().expect("database lock");
+        let mut statement = connection.prepare(
+            "SELECT kind,enabled,api_url,public_url,secret_path FROM connections ORDER BY kind",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(ConnectionConfig {
+                kind: row.get(0)?,
+                enabled: row.get(1)?,
+                api_url: row.get(2)?,
+                public_url: row.get(3)?,
+                secret_path: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+    pub fn upsert_connection(&self, input: ConnectionConfig) -> Result<()> {
+        if input.kind.trim().is_empty() || !safe_url(&input.api_url) || !safe_url(&input.public_url)
+        {
+            return Err(Error::Invalid("invalid connection configuration".into()));
+        }
+        let connection = self.0.lock().expect("database lock");
+        connection.execute(
+            "INSERT INTO connections(kind,enabled,api_url,public_url,secret_path,updated_ms)
+             VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled,api_url=excluded.api_url,public_url=excluded.public_url,secret_path=excluded.secret_path,updated_ms=excluded.updated_ms",
+            params![input.kind, input.enabled, input.api_url, input.public_url, input.secret_path, Utc::now().timestamp_millis()],
+        )?;
+        Ok(())
+    }
     pub fn connector_cursor(&self, connector: &str) -> Result<Option<String>> {
         let connection = self.0.lock().expect("database lock");
         Ok(connection
@@ -292,6 +360,14 @@ impl Store {
             params![connector, cursor, Utc::now().timestamp_millis()],
         )?;
         Ok(())
+    }
+    pub fn event_exists(&self, source: &str, external_id: &str) -> Result<bool> {
+        let connection = self.0.lock().expect("database lock");
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE source=?1 AND external_id=?2)",
+            params![source, external_id],
+            |row| row.get(0),
+        )?)
     }
     pub fn upsert_event(&self, input: EventInput) -> Result<String> {
         if input.external_id.trim().is_empty()

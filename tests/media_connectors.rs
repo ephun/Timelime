@@ -1,0 +1,42 @@
+use timelime::{CinetrackHistory, GmvPlay, cinetrack_history_to_event, gmv_play_to_event};
+
+#[test]
+fn cinetrack_history_becomes_watch_event() {
+    let item = CinetrackHistory {
+        entry_key: "6188".into(),
+        media_type: "movie".into(),
+        title: "Example Movie".into(),
+        display_title: "Example Movie".into(),
+        played_at: "2026-11-25T23:06:56-07:00".into(),
+        relative_url: "/details/tmdb/movie/1300968/example".into(),
+        source: Some("tmdb".into()),
+        media_id: Some("1300968".into()),
+    };
+    let event = cinetrack_history_to_event(item, "http://cinetrack:8000").unwrap();
+    assert_eq!(event.source, "cinetrack");
+    assert_eq!(event.external_id, "history-6188");
+    assert_eq!(event.kind, "movie");
+    assert_eq!(
+        event.url,
+        "http://cinetrack:8000/details/tmdb/movie/1300968/example"
+    );
+}
+
+#[test]
+fn gmv_play_becomes_listen_event() {
+    let play = GmvPlay {
+        id: "play-1".into(),
+        time: 1_700_000_000,
+        artist: "Artist".into(),
+        title: "Track".into(),
+        album: "Album".into(),
+        artist_key: Some("artist:Artist".into()),
+        album_key: Some("album:Album".into()),
+    };
+    let event = gmv_play_to_event(play, "http://grafana:3000").unwrap();
+    assert_eq!(event.source, "grafanamusicvis");
+    assert_eq!(event.kind, "listen");
+    assert_eq!(event.start_ms, 1_700_000_000_000);
+    assert_eq!(event.title, "Artist — Track");
+    assert_eq!(event.url, "http://grafana:3000/a/ephun-music-app");
+}

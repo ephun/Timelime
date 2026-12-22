@@ -8,6 +8,24 @@ fn hidden_views_are_actually_removed_from_layout() {
 }
 
 #[test]
+fn modular_connection_settings_are_present() {
+    let html = include_str!("../static/index.html");
+    let js = include_str!("../static/app.js");
+    for kind in [
+        "immich",
+        "dawarich",
+        "msgvault",
+        "cinetrack",
+        "grafanamusicvis",
+    ] {
+        assert!(html.contains(&format!("data-connection=\"{kind}\"")));
+    }
+    assert!(html.contains("id=\"settings\""));
+    assert!(html.contains("id=\"settings-button\""));
+    assert!(js.contains("/api/settings/connections"));
+}
+
+#[test]
 fn calendar_views_use_a_separate_vertical_schedule() {
     let html = include_str!("../static/index.html");
     let css = include_str!("../static/app.css");

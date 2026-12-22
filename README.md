@@ -78,6 +78,14 @@ The visible range is clamped from April 18, 2003 at 1:47 PM America/Denver throu
 
 Set `TIMELIME_MSGVAULT_URL`, `TIMELIME_MSGVAULT_PUBLIC_URL`, and `TIMELIME_MSGVAULT_API_KEY_FILE`; optionally set `TIMELIME_MSGVAULT_SYNC_SECONDS`. Timelime consumes msgvault's cursor-based message change feed, persists the opaque cursor, and indexes condensed message metadata without copying bodies or attachments. Clicks open the source message in msgvault.
 
+### Modular connections
+
+The authenticated Connections page configures and tests Immich, Dawarich, MsgVault, Yamtrack-style media servers such as Cinetrack, and Koito-style listening servers such as GrafanaMusicVis. Credentials are written to mode-600 files and are never returned by the settings API. Enabled connectors read current settings on every polling cycle, so saved changes apply without replacing the container.
+
+### Built-in Cinetrack and GrafanaMusicVis connectors
+
+Cinetrack history becomes watch events linked to the source detail page. GrafanaMusicVis history becomes listen events linked to the music app, with artist and album entity keys. Both connectors remain read-only toward their source services.
+
 ## Timeline API
 
 Authenticated browser sessions read:

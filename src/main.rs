@@ -1,6 +1,79 @@
 use std::{env, fs, net::SocketAddr, time::Duration};
-use timelime::{Store, app, sync_dawarich_once, sync_immich_once, sync_msgvault_once};
+use timelime::{
+    ConnectionConfig, Store, app, sync_cinetrack_once, sync_dawarich_once, sync_gmv_once,
+    sync_immich_once, sync_msgvault_once,
+};
 use tracing_subscriber::EnvFilter;
+
+fn seed_connection(
+    store: &Store,
+    kind: &str,
+    url_variable: &str,
+    public_variable: &str,
+    key_variable: Option<&str>,
+) {
+    if store.connection(kind).ok().flatten().is_some() {
+        return;
+    }
+    let (Ok(api_url), Ok(public_url)) = (env::var(url_variable), env::var(public_variable)) else {
+        return;
+    };
+    let secret_path = key_variable.and_then(|variable| env::var(variable).ok());
+    if let Err(error) = store.upsert_connection(ConnectionConfig {
+        kind: kind.into(),
+        enabled: true,
+        api_url,
+        public_url,
+        secret_path,
+    }) {
+        tracing::warn!(%kind, %error, "connection seed failed");
+    }
+}
+
+fn spawn_connector(store: Store, kind: &'static str, interval: Duration) {
+    tokio::spawn(async move {
+        loop {
+            if let Ok(Some(config)) = store.connection(kind)
+                && config.enabled
+            {
+                let key = config
+                    .secret_path
+                    .as_deref()
+                    .and_then(|path| fs::read_to_string(path).ok())
+                    .unwrap_or_default();
+                let result = match kind {
+                    "immich" => {
+                        sync_immich_once(&store, &config.api_url, &config.public_url, key.trim())
+                            .await
+                    }
+                    "dawarich" => {
+                        sync_dawarich_once(&store, &config.api_url, &config.public_url, key.trim())
+                            .await
+                    }
+                    "msgvault" => {
+                        sync_msgvault_once(&store, &config.api_url, &config.public_url, key.trim())
+                            .await
+                    }
+                    "cinetrack" => {
+                        sync_cinetrack_once(&store, &config.api_url, &config.public_url, key.trim())
+                            .await
+                    }
+                    "grafanamusicvis" => {
+                        sync_gmv_once(&store, &config.api_url, &config.public_url).await
+                    }
+                    _ => unreachable!(),
+                };
+                match result {
+                    Ok(count) => tracing::info!(%kind, count, "connection synchronized"),
+                    Err(error) => {
+                        tracing::warn!(%kind, %error, "connection synchronization failed")
+                    }
+                }
+            }
+            tokio::time::sleep(interval).await;
+        }
+    });
+}
 
 #[tokio::main]
 async fn main() {
@@ -16,90 +89,60 @@ async fn main() {
         .parse()
         .expect("valid TIMELIME_ADDRESS");
     let store = Store::open(database).expect("open database");
-    if let (Ok(api_url), Ok(public_url), Ok(key_file)) = (
-        env::var("TIMELIME_IMMICH_URL"),
-        env::var("TIMELIME_IMMICH_PUBLIC_URL"),
-        env::var("TIMELIME_IMMICH_API_KEY_FILE"),
-    ) {
-        match fs::read_to_string(&key_file) {
-            Ok(api_key) => {
-                let sync_store = store.clone();
-                let interval = env::var("TIMELIME_IMMICH_SYNC_SECONDS")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(300)
-                    .max(30);
-                tokio::spawn(async move {
-                    loop {
-                        match sync_immich_once(&sync_store, &api_url, &public_url, api_key.trim())
-                            .await
-                        {
-                            Ok(count) => tracing::info!(count, "Immich metadata synchronized"),
-                            Err(error) => tracing::warn!(%error, "Immich synchronization failed"),
-                        }
-                        tokio::time::sleep(Duration::from_secs(interval)).await;
-                    }
-                });
-            }
-            Err(error) => tracing::warn!(%error, "Immich API key file could not be read"),
-        }
+
+    seed_connection(
+        &store,
+        "immich",
+        "TIMELIME_IMMICH_URL",
+        "TIMELIME_IMMICH_PUBLIC_URL",
+        Some("TIMELIME_IMMICH_API_KEY_FILE"),
+    );
+    seed_connection(
+        &store,
+        "dawarich",
+        "TIMELIME_DAWARICH_URL",
+        "TIMELIME_DAWARICH_PUBLIC_URL",
+        Some("TIMELIME_DAWARICH_API_KEY_FILE"),
+    );
+    seed_connection(
+        &store,
+        "msgvault",
+        "TIMELIME_MSGVAULT_URL",
+        "TIMELIME_MSGVAULT_PUBLIC_URL",
+        Some("TIMELIME_MSGVAULT_API_KEY_FILE"),
+    );
+    seed_connection(
+        &store,
+        "cinetrack",
+        "TIMELIME_CINETRACK_URL",
+        "TIMELIME_CINETRACK_PUBLIC_URL",
+        Some("TIMELIME_CINETRACK_API_KEY_FILE"),
+    );
+    seed_connection(
+        &store,
+        "grafanamusicvis",
+        "TIMELIME_GMV_URL",
+        "TIMELIME_GMV_PUBLIC_URL",
+        None,
+    );
+
+    let interval = Duration::from_secs(
+        env::var("TIMELIME_SYNC_SECONDS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(300_u64)
+            .max(30),
+    );
+    for kind in [
+        "immich",
+        "dawarich",
+        "msgvault",
+        "cinetrack",
+        "grafanamusicvis",
+    ] {
+        spawn_connector(store.clone(), kind, interval);
     }
-    if let (Ok(api_url), Ok(public_url), Ok(key_file)) = (
-        env::var("TIMELIME_DAWARICH_URL"),
-        env::var("TIMELIME_DAWARICH_PUBLIC_URL"),
-        env::var("TIMELIME_DAWARICH_API_KEY_FILE"),
-    ) {
-        match fs::read_to_string(&key_file) {
-            Ok(api_key) => {
-                let sync_store = store.clone();
-                let interval = env::var("TIMELIME_DAWARICH_SYNC_SECONDS")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(300)
-                    .max(30);
-                tokio::spawn(async move {
-                    loop {
-                        match sync_dawarich_once(&sync_store, &api_url, &public_url, api_key.trim())
-                            .await
-                        {
-                            Ok(count) => tracing::info!(count, "Dawarich visits synchronized"),
-                            Err(error) => tracing::warn!(%error, "Dawarich synchronization failed"),
-                        }
-                        tokio::time::sleep(Duration::from_secs(interval)).await;
-                    }
-                });
-            }
-            Err(error) => tracing::warn!(%error, "Dawarich API key file could not be read"),
-        }
-    }
-    if let (Ok(api_url), Ok(public_url), Ok(key_file)) = (
-        env::var("TIMELIME_MSGVAULT_URL"),
-        env::var("TIMELIME_MSGVAULT_PUBLIC_URL"),
-        env::var("TIMELIME_MSGVAULT_API_KEY_FILE"),
-    ) {
-        match fs::read_to_string(&key_file) {
-            Ok(api_key) => {
-                let sync_store = store.clone();
-                let interval = env::var("TIMELIME_MSGVAULT_SYNC_SECONDS")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(300)
-                    .max(30);
-                tokio::spawn(async move {
-                    loop {
-                        match sync_msgvault_once(&sync_store, &api_url, &public_url, api_key.trim())
-                            .await
-                        {
-                            Ok(count) => tracing::info!(count, "msgvault metadata synchronized"),
-                            Err(error) => tracing::warn!(%error, "msgvault synchronization failed"),
-                        }
-                        tokio::time::sleep(Duration::from_secs(interval)).await;
-                    }
-                });
-            }
-            Err(error) => tracing::warn!(%error, "msgvault API key file could not be read"),
-        }
-    }
+
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .expect("bind address");

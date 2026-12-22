@@ -15,6 +15,20 @@ fn event(i: i64) -> EventInput {
 }
 
 #[test]
+fn connection_settings_round_trip_without_exposing_secret_contents() {
+    let store = Store::memory().unwrap();
+    let input = timelime::ConnectionConfig {
+        kind: "cinetrack".into(),
+        enabled: true,
+        api_url: "http://cinetrack:8000".into(),
+        public_url: "http://example:8001".into(),
+        secret_path: Some("/data/connections/cinetrack.key".into()),
+    };
+    store.upsert_connection(input.clone()).unwrap();
+    assert_eq!(store.connection("cinetrack").unwrap(), Some(input));
+}
+
+#[test]
 fn upsert_keeps_one_cached_event_and_consolidates_entities() {
     let store = Store::memory().unwrap();
     let first = store.upsert_event(event(7)).unwrap();
