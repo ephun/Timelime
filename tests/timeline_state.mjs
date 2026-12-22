@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { MIN_TIME, clampRange, dayRange, weekRange } from '../static/timeline-state.mjs';
+import { MIN_TIME, clampRange, dayRange, weekRange, schedulePosition } from '../static/timeline-state.mjs';
 
 const now = Date.parse('2026-12-22T05:00:00Z');
 assert.equal(MIN_TIME, Date.parse('2003-04-18T19:47:00Z'));
@@ -19,4 +19,8 @@ assert.equal(currentDay[1], now);
 const week = weekRange(Date.parse('2026-12-16T18:00:00Z'), now);
 assert.equal(week[1] - week[0], 7 * 86_400_000);
 assert.equal(new Date(week[0]).getDay(), 0);
+const scheduleStart = new Date(2026, 11, 20, 6, 0).getTime();
+const scheduleEnd = new Date(2026, 11, 20, 7, 30).getTime();
+const position = schedulePosition(scheduleStart, scheduleEnd);
+assert.deepEqual(position, { top: 360, height: 90 });
 console.log('timeline state tests passed');

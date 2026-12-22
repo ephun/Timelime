@@ -8,6 +8,21 @@ fn hidden_views_are_actually_removed_from_layout() {
 }
 
 #[test]
+fn calendar_views_use_a_separate_vertical_schedule() {
+    let html = include_str!("../static/index.html");
+    let css = include_str!("../static/app.css");
+    let js = include_str!("../static/app.js");
+    assert!(html.contains("id=\"schedule\""));
+    assert!(html.contains("id=\"schedule-grid\""));
+    assert!(html.contains("id=\"calendar-prev\""));
+    assert!(html.contains("id=\"calendar-next\""));
+    assert!(css.contains(".schedule-grid"));
+    assert!(css.contains("height:1440px"));
+    assert!(js.contains("renderSchedule"));
+    assert!(js.contains("schedule.hidden = !calendarMode"));
+}
+
+#[test]
 fn calendar_views_and_large_bands_are_present() {
     let html = include_str!("../static/index.html");
     let css = include_str!("../static/app.css");

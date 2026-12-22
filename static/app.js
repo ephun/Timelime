@@ -1,4 +1,4 @@
-import { MIN_TIME, clampRange, dayRange, weekRange } from './timeline-state.mjs';
+import { MIN_TIME, clampRange, dayRange, weekRange, schedulePosition } from './timeline-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 const NS = 'http://www.w3.org/2000/svg';
@@ -62,6 +62,14 @@ const escapeText = value => String(value);
 function setRange(from, to, mode = 'range') {
   [state.from, state.to] = clampRange(from, to);
   state.mode = mode;
+  const calendarMode = mode === 'day' || mode === 'week';
+  const schedule = $('#schedule');
+  $('#timeline').hidden = calendarMode;
+  schedule.hidden = !calendarMode;
+  $('#zoom-in').hidden = calendarMode;
+  $('#zoom-out').hidden = calendarMode;
+  $('#calendar-prev').hidden = !calendarMode;
+  $('#calendar-next').hidden = !calendarMode;
   $('#view-day').classList.toggle('active', mode === 'day');
   $('#view-week').classList.toggle('active', mode === 'week');
 }
@@ -82,14 +90,98 @@ function ticks(span) {
 async function load() {
   setRange(state.from, state.to, state.mode);
   rangeLabel();
-  const host = $('#timeline');
+  const calendarMode = state.mode === 'day' || state.mode === 'week';
+  const host = calendarMode ? $('#schedule') : $('#timeline');
   const width = Math.max(320, host.clientWidth);
   const height = host.clientHeight;
   try {
-    const page = await api(`/api/timeline?from_ms=${Math.round(state.from)}&to_ms=${Math.round(state.to)}&pixels=${width}`);
-    render(page, width, height);
+    const queryPixels = calendarMode ? 10000 : width;
+    const page = await api(`/api/timeline?from_ms=${Math.round(state.from)}&to_ms=${Math.round(state.to)}&pixels=${queryPixels}`);
+    if (calendarMode) renderSchedule(page);
+    else render(page, width, height);
   } catch (error) {
     if (error.message.includes('authentication')) location.reload();
+  }
+}
+
+function renderSchedule(page) {
+  const schedule = $('#schedule');
+  const head = $('#schedule-head');
+  const grid = $('#schedule-grid');
+  const days = state.mode === 'day' ? 1 : 7;
+  schedule.style.setProperty('--days', days);
+  head.replaceChildren();
+  grid.replaceChildren();
+
+  head.append(document.createElement('span'));
+  const dayStarts = [];
+  const rangeStart = new Date(state.from);
+  for (let index = 0; index < days; index += 1) {
+    const start = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate() + index);
+    dayStarts.push(start.getTime());
+    const label = document.createElement('div');
+    label.className = 'day';
+    if (new Date().toDateString() === start.toDateString()) label.classList.add('today');
+    label.textContent = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(start);
+    head.append(label);
+  }
+
+  const times = document.createElement('div');
+  times.className = 'schedule-times';
+  for (let hour = 0; hour < 24; hour += 1) {
+    const label = document.createElement('time');
+    label.className = 'schedule-time';
+    label.style.top = `${hour * 60}px`;
+    label.textContent = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).format(new Date(2000, 0, 1, hour));
+    times.append(label);
+  }
+  grid.append(times);
+
+  const columns = dayStarts.map(start => {
+    const column = document.createElement('div');
+    column.className = 'schedule-day';
+    column.dataset.start = start;
+    grid.append(column);
+    return column;
+  });
+
+  for (const item of page.items) {
+    const date = new Date(item.start_ms);
+    const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const dayIndex = dayStarts.indexOf(dayStart);
+    if (dayIndex < 0) continue;
+    const position = schedulePosition(item.start_ms, item.end_ms ?? item.start_ms);
+    const card = document.createElement('div');
+    card.className = 'schedule-event';
+    card.tabIndex = 0;
+    card.role = 'link';
+    card.style.top = `${position.top}px`;
+    card.style.height = `${position.height}px`;
+    card.style.setProperty('--event-color', item.color || '#a78bfa');
+    const title = document.createElement('b');
+    title.textContent = item.type === 'bucket' ? `${item.count} events` : item.title;
+    const time = document.createElement('time');
+    time.textContent = formatTime(item.start_ms);
+    card.append(title, time);
+    if (item.type === 'bucket') card.addEventListener('click', () => { setRange(...dayRange(item.start_ms), 'day'); load(); });
+    else card.addEventListener('click', () => window.open(item.url, '_blank', 'noopener'));
+    card.addEventListener('keydown', event => { if (event.key === 'Enter') card.click(); });
+    columns[dayIndex].append(card);
+  }
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const todayIndex = dayStarts.indexOf(todayStart);
+  if (todayIndex >= 0) {
+    const line = document.createElement('div');
+    line.className = 'schedule-now';
+    line.style.top = `${now.getHours() * 60 + now.getMinutes()}px`;
+    columns[todayIndex].append(line);
+  }
+  const scroll = schedule.querySelector('.schedule-scroll');
+  if (!scroll.dataset.positioned) {
+    scroll.scrollTop = 7 * 60;
+    scroll.dataset.positioned = 'true';
   }
 }
 
@@ -178,6 +270,16 @@ $('#zoom-out').onclick = () => zoomAt((state.from + state.to) / 2, 2);
 $('#today').onclick = () => { setRange(...dayRange(Date.now()), 'day'); load(); };
 $('#view-day').onclick = () => { setRange(...dayRange((state.from + state.to) / 2), 'day'); load(); };
 $('#view-week').onclick = () => { setRange(...weekRange((state.from + state.to) / 2), 'week'); load(); };
+function moveCalendar(direction) {
+  const days = state.mode === 'week' ? 7 : 1;
+  const start = new Date(state.from);
+  start.setDate(start.getDate() + direction * days);
+  const range = state.mode === 'week' ? weekRange(start.getTime()) : dayRange(start.getTime());
+  setRange(...range, state.mode);
+  load();
+}
+$('#calendar-prev').onclick = () => moveCalendar(-1);
+$('#calendar-next').onclick = () => moveCalendar(1);
 
 const host = $('#timeline');
 host.addEventListener('wheel', event => {

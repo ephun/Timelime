@@ -19,6 +19,14 @@ export function clampRange(from, to, now = Date.now()) {
   return [Math.max(MIN_TIME, start), Math.min(max, end)];
 }
 
+export function schedulePosition(startAt, endAt = startAt) {
+  const start = new Date(startAt);
+  const end = new Date(Math.max(startAt, endAt));
+  const top = start.getHours() * 60 + start.getMinutes();
+  const duration = Math.max(30, Math.round((end - start) / 60_000));
+  return { top, height: Math.min(1_440 - top, duration) };
+}
+
 export function dayRange(center = Date.now(), now = Date.now()) {
   const date = new Date(center);
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
