@@ -1,5 +1,5 @@
-use std::{env, net::SocketAddr};
-use timelime::{Store, app};
+use std::{env, fs, net::SocketAddr, time::Duration};
+use timelime::{Store, app, sync_immich_once};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -16,6 +16,34 @@ async fn main() {
         .parse()
         .expect("valid TIMELIME_ADDRESS");
     let store = Store::open(database).expect("open database");
+    if let (Ok(api_url), Ok(public_url), Ok(key_file)) = (
+        env::var("TIMELIME_IMMICH_URL"),
+        env::var("TIMELIME_IMMICH_PUBLIC_URL"),
+        env::var("TIMELIME_IMMICH_API_KEY_FILE"),
+    ) {
+        match fs::read_to_string(&key_file) {
+            Ok(api_key) => {
+                let sync_store = store.clone();
+                let interval = env::var("TIMELIME_IMMICH_SYNC_SECONDS")
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(300)
+                    .max(30);
+                tokio::spawn(async move {
+                    loop {
+                        match sync_immich_once(&sync_store, &api_url, &public_url, api_key.trim())
+                            .await
+                        {
+                            Ok(count) => tracing::info!(count, "Immich metadata synchronized"),
+                            Err(error) => tracing::warn!(%error, "Immich synchronization failed"),
+                        }
+                        tokio::time::sleep(Duration::from_secs(interval)).await;
+                    }
+                });
+            }
+            Err(error) => tracing::warn!(%error, "Immich API key file could not be read"),
+        }
+    }
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .expect("bind address");

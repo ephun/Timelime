@@ -62,6 +62,10 @@ Sending the same `source` and `external_id` updates the cache entry. Timelime st
 
 Good bridge targets include Dawarich, Immich, Msgvault, Multi-Scrobbler, Koito, Maloja, and GrafanaMusicVis. A bridge owns source-specific pagination and maps each item to the stable event envelope above.
 
+### Built-in Immich connector
+
+Timelime can pull condensed asset metadata directly from Immich without copying media. Set `TIMELIME_IMMICH_URL`, `TIMELIME_IMMICH_PUBLIC_URL`, and `TIMELIME_IMMICH_API_KEY_FILE`; optionally set `TIMELIME_IMMICH_SYNC_SECONDS` (minimum 30, default 300). The API key needs `asset.read`. Each cached event links back to Immich's `/photos/{asset-id}` view.
+
 ## Timeline API
 
 Authenticated browser sessions read:

@@ -11,7 +11,9 @@ use std::{
 use url::Url;
 use uuid::Uuid;
 
+mod immich;
 mod web;
+pub use immich::{ImmichAsset, immich_asset_to_event, sync_immich_once};
 pub use web::app;
 
 #[derive(Debug, thiserror::Error)]
