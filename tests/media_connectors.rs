@@ -1,4 +1,7 @@
-use timelime::{CinetrackHistory, GmvPlay, cinetrack_history_to_event, gmv_play_to_event};
+use timelime::{
+    CinetrackHistory, GmvPlay, cinetrack_history_to_event, gmv_page_should_continue,
+    gmv_play_to_event,
+};
 
 #[test]
 fn cinetrack_history_becomes_watch_event() {
@@ -20,6 +23,13 @@ fn cinetrack_history_becomes_watch_event() {
         event.url,
         "http://cinetrack:8000/details/tmdb/movie/1300968/example"
     );
+}
+
+#[test]
+fn gmv_backfill_crosses_cached_pages_but_incremental_sync_stops_at_cache() {
+    assert!(gmv_page_should_continue(false, true, true));
+    assert!(!gmv_page_should_continue(true, true, true));
+    assert!(!gmv_page_should_continue(false, false, false));
 }
 
 #[test]
