@@ -96,6 +96,9 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
+async fn journal_page() -> Html<&'static str> {
+    Html(include_str!("../static/journal.html"))
+}
 async fn index() -> Html<&'static str> {
     Html(include_str!("../static/index.html"))
 }
@@ -445,6 +448,7 @@ async fn timeline(
 pub fn app(store: Store) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/journal", get(journal_page))
         .route("/app.css", get(css))
         .route("/app.js", get(js))
         .route("/timeline-state.mjs", get(timeline_state_js))
