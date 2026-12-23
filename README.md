@@ -82,6 +82,10 @@ Set `TIMELIME_MSGVAULT_URL`, `TIMELIME_MSGVAULT_PUBLIC_URL`, and `TIMELIME_MSGVA
 
 The authenticated Connections page configures and tests Immich, Dawarich, MsgVault, Yamtrack-style media servers such as Cinetrack, and Koito-style listening servers such as GrafanaMusicVis. Credentials are written to mode-600 files and are never returned by the settings API. Enabled connectors read current settings on every polling cycle, so saved changes apply without replacing the container.
 
+### Cache boundary
+
+Connected apps remain authoritative. Timelime never copies media, message bodies, location payloads, artwork, or source-specific records. Its `events` table is a rebuildable condensed index containing only the fields needed to render and consolidate the timeline: source reference, type, title, time bounds, deep link, color, and entity keys. Connectors read source APIs; cached index rows may be refreshed or discarded and rebuilt without affecting source services.
+
 ### Built-in Cinetrack and GrafanaMusicVis connectors
 
 Cinetrack history becomes watch events linked to the source detail page. GrafanaMusicVis history becomes listen events linked to the music app, with artist and album entity keys. Both connectors remain read-only toward their source services.

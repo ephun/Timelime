@@ -1,12 +1,13 @@
 use timelime::{
-    CinetrackHistory, GmvPlay, cinetrack_history_to_event, gmv_page_should_continue,
-    gmv_play_to_event,
+    CinetrackHistory, GmvPlay, cinetrack_history_to_event, cinetrack_page_should_continue,
+    gmv_page_should_continue, gmv_play_to_event,
 };
 
 #[test]
 fn cinetrack_history_becomes_watch_event() {
     let item = CinetrackHistory {
         entry_key: "6188".into(),
+        instance_id: "6188".into(),
         media_type: "movie".into(),
         title: "Example Movie".into(),
         display_title: "Example Movie".into(),
@@ -17,12 +18,19 @@ fn cinetrack_history_becomes_watch_event() {
     };
     let event = cinetrack_history_to_event(item, "http://cinetrack:8000").unwrap();
     assert_eq!(event.source, "cinetrack");
-    assert_eq!(event.external_id, "history-6188");
+    assert_eq!(event.external_id, "history-movie-6188");
     assert_eq!(event.kind, "movie");
     assert_eq!(
         event.url,
         "http://cinetrack:8000/details/tmdb/movie/1300968/example"
     );
+}
+
+#[test]
+fn cinetrack_incremental_sync_stops_at_cached_recent_entry() {
+    assert!(cinetrack_page_should_continue(false, true, 200, 4_927));
+    assert!(!cinetrack_page_should_continue(true, true, 200, 4_927));
+    assert!(!cinetrack_page_should_continue(false, false, 4_927, 4_927));
 }
 
 #[test]

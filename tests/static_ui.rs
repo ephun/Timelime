@@ -32,9 +32,12 @@ fn calendar_views_use_a_separate_vertical_schedule() {
     let js = include_str!("../static/app.js");
     assert!(html.contains("id=\"schedule\""));
     assert!(html.contains("id=\"schedule-grid\""));
-    assert!(html.contains("id=\"calendar-prev\""));
-    assert!(html.contains("id=\"calendar-next\""));
-    assert!(css.contains(".schedule-grid"));
+    assert!(html.contains("id=\"calendar-prev\" class=\"icon schedule-nav schedule-prev\""));
+    assert!(html.contains("id=\"calendar-next\" class=\"icon schedule-nav schedule-next\""));
+    let header = html.split("</header>").next().unwrap();
+    assert!(!header.contains("id=\"calendar-prev\""));
+    assert!(!header.contains("id=\"calendar-next\""));
+    assert!(css.contains(".schedule-nav"));
     assert!(css.contains("height:1440px"));
     assert!(js.contains("renderSchedule"));
     assert!(js.contains("schedule.hidden = !calendarMode"));

@@ -17,7 +17,10 @@ mod gmv;
 mod immich;
 mod msgvault;
 mod web;
-pub use cinetrack::{CinetrackHistory, cinetrack_history_to_event, sync_cinetrack_once};
+pub use cinetrack::{
+    CinetrackHistory, cinetrack_history_to_event, cinetrack_page_should_continue,
+    sync_cinetrack_once,
+};
 pub use dawarich::{DawarichVisit, dawarich_visit_to_event, sync_dawarich_once};
 pub use gmv::{GmvPlay, gmv_page_should_continue, gmv_play_to_event, sync_gmv_once};
 pub use immich::{ImmichAsset, immich_asset_to_event, sync_immich_once};
@@ -360,6 +363,13 @@ impl Store {
             params![connector, cursor, Utc::now().timestamp_millis()],
         )?;
         Ok(())
+    }
+    pub fn delete_legacy_cinetrack_cache(&self) -> Result<usize> {
+        let connection = self.0.lock().expect("database lock");
+        Ok(connection.execute(
+            "DELETE FROM events WHERE source='cinetrack' AND external_id GLOB 'history-[0-9]*'",
+            [],
+        )?)
     }
     pub fn event_exists(&self, source: &str, external_id: &str) -> Result<bool> {
         let connection = self.0.lock().expect("database lock");
