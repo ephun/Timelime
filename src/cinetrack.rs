@@ -44,6 +44,11 @@ struct RawHistory {
 #[derive(Default, Deserialize, Serialize)]
 struct CinetrackSyncState {
     backfill_complete: bool,
+    offset: usize,
+}
+
+pub fn cinetrack_initial_offset(backfill_complete: bool, saved_offset: usize) -> usize {
+    if backfill_complete { 0 } else { saved_offset }
 }
 
 pub fn cinetrack_page_should_continue(
@@ -102,7 +107,7 @@ pub async fn sync_cinetrack_once(
         .connector_cursor("cinetrack")?
         .and_then(|value| serde_json::from_str::<CinetrackSyncState>(&value).ok())
         .unwrap_or_default();
-    let mut offset = 0_usize;
+    let mut offset = cinetrack_initial_offset(state.backfill_complete, state.offset);
     let mut synced = 0_usize;
     loop {
         let page = client
@@ -163,6 +168,10 @@ pub async fn sync_cinetrack_once(
         }
         synced += store.upsert_events(events)?;
         offset += count;
+        if !state.backfill_complete {
+            state.offset = offset;
+            store.set_connector_cursor("cinetrack", &serde_json::to_string(&state)?)?;
+        }
         if !cinetrack_page_should_continue(
             state.backfill_complete,
             reached_existing,
@@ -173,6 +182,7 @@ pub async fn sync_cinetrack_once(
             if !state.backfill_complete && offset >= page.pagination.total {
                 store.delete_legacy_cinetrack_cache()?;
                 state.backfill_complete = true;
+                state.offset = 0;
                 store.set_connector_cursor("cinetrack", &serde_json::to_string(&state)?)?;
             }
             break;

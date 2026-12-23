@@ -18,8 +18,8 @@ mod immich;
 mod msgvault;
 mod web;
 pub use cinetrack::{
-    CinetrackHistory, cinetrack_history_to_event, cinetrack_page_should_continue,
-    sync_cinetrack_once,
+    CinetrackHistory, cinetrack_history_to_event, cinetrack_initial_offset,
+    cinetrack_page_should_continue, sync_cinetrack_once,
 };
 pub use dawarich::{DawarichVisit, dawarich_visit_to_event, sync_dawarich_once};
 pub use gmv::{GmvPlay, gmv_page_should_continue, gmv_play_to_event, sync_gmv_once};

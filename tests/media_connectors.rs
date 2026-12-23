@@ -1,6 +1,6 @@
 use timelime::{
-    CinetrackHistory, GmvPlay, cinetrack_history_to_event, cinetrack_page_should_continue,
-    gmv_page_should_continue, gmv_play_to_event,
+    CinetrackHistory, GmvPlay, cinetrack_history_to_event, cinetrack_initial_offset,
+    cinetrack_page_should_continue, gmv_page_should_continue, gmv_play_to_event,
 };
 
 #[test]
@@ -28,6 +28,8 @@ fn cinetrack_history_becomes_watch_event() {
 
 #[test]
 fn cinetrack_incremental_sync_stops_at_cached_recent_entry() {
+    assert_eq!(cinetrack_initial_offset(false, 1_000), 1_000);
+    assert_eq!(cinetrack_initial_offset(true, 1_000), 0);
     assert!(cinetrack_page_should_continue(false, true, 200, 4_927));
     assert!(!cinetrack_page_should_continue(true, true, 200, 4_927));
     assert!(!cinetrack_page_should_continue(false, false, 4_927, 4_927));
